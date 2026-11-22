@@ -1,23 +1,27 @@
 
-const express = require("express");
-const cors = require("cors");
 require("dotenv").config();
 
+const express = require("express");
+const cors = require("cors");
+
 const connectDB = require("./db");
+const authRoutes = require("./routes/authRoutes");
+const userRoutes = require("./routes/userRoutes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Middleware
+// Allow requests from the frontend
 app.use(
   cors({
     origin: process.env.CLIENT_URL || "http://localhost:5173",
   })
 );
 
+// Read incoming JSON requests
 app.use(express.json());
 
-// Health check route
+// Health check
 app.get("/api/health", (req, res) => {
   res.status(200).json({
     success: true,
@@ -25,7 +29,13 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-// Start server after database connection
+// Authentication routes
+app.use("/api/auth", authRoutes);
+
+// Protected user routes
+app.use("/api/users", userRoutes);
+
+// Start server after connecting to MongoDB
 const startServer = async () => {
   try {
     await connectDB();
