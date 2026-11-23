@@ -1,6 +1,5 @@
 
 const express = require("express");
-const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
 const User = require("../models/User");
@@ -12,7 +11,15 @@ router.post("/register", async (req, res) => {
   try {
     const { name, email, password } = req.body;
 
-    if (!name || !email || !password) {
+    // Validate required fields
+    if (
+      typeof name !== "string" ||
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !name.trim() ||
+      !email.trim() ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
         message: "Please fill in all required fields",
@@ -21,6 +28,24 @@ router.post("/register", async (req, res) => {
 
     const normalizedEmail = email.trim().toLowerCase();
 
+    // Validate email format
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!emailRegex.test(normalizedEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid email address",
+      });
+    }
+
+    if (password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 8 characters",
+      });
+    }
+
+    // Check whether the account already exists
     const existingUser = await User.findOne({
       email: normalizedEmail,
     });
@@ -32,6 +57,7 @@ router.post("/register", async (req, res) => {
       });
     }
 
+    // Public registration always creates a client
     const user = await User.create({
       name: name.trim(),
       email: normalizedEmail,
@@ -52,6 +78,13 @@ router.post("/register", async (req, res) => {
   } catch (error) {
     console.error("Registration error:", error.message);
 
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "An account with this email already exists",
+      });
+    }
+
     return res.status(500).json({
       success: false,
       message: "Unable to create account",
@@ -64,7 +97,13 @@ router.post("/login", async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    // Validate required fields
+    if (
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !email.trim() ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
         message: "Email and password are required",
@@ -73,6 +112,7 @@ router.post("/login", async (req, res) => {
 
     const normalizedEmail = email.trim().toLowerCase();
 
+    // Find user and include the password hash
     const user = await User.findOne({
       email: normalizedEmail,
     }).select("+password");
@@ -84,6 +124,7 @@ router.post("/login", async (req, res) => {
       });
     }
 
+    // Compare entered password with stored hash
     const passwordMatches = await user.comparePassword(password);
 
     if (!passwordMatches) {
@@ -93,13 +134,26 @@ router.post("/login", async (req, res) => {
       });
     }
 
+    // Check JWT configuration
+    if (!process.env.JWT_SECRET) {
+      console.error("JWT_SECRET is missing");
+
+      return res.status(500).json({
+        success: false,
+        message: "Authentication configuration error",
+      });
+    }
+
+    // Generate authentication token
     const token = jwt.sign(
       {
         userId: user._id,
         role: user.role,
       },
       process.env.JWT_SECRET,
-      { expiresIn: "1d" }
+      {
+        expiresIn: "1d",
+      }
     );
 
     return res.status(200).json({

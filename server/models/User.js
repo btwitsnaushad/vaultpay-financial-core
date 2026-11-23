@@ -37,18 +37,23 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-// Hash the password only when it has been changed
+// Hash password only when it changes
 userSchema.pre("save", async function () {
   if (!this.isModified("password")) return;
 
   this.password = await bcrypt.hash(this.password, 12);
 });
 
-// Check the entered password against the stored hash
+// Compare entered password with stored hash
 userSchema.methods.comparePassword = async function (enteredPassword) {
+  if (!this.password || !enteredPassword) {
+    return false;
+  }
+
   return bcrypt.compare(enteredPassword, this.password);
 };
 
-const User = mongoose.model("User", userSchema);
+const User =
+  mongoose.models.User || mongoose.model("User", userSchema);
 
 module.exports = User;
