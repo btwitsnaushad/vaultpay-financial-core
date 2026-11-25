@@ -10,14 +10,14 @@ const invoiceSchema = new mongoose.Schema(
       trim: true,
     },
 
-    // The client who will receive and pay this invoice
+    // Client who receives and pays the invoice
     client: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: [true, "Client is required"],
     },
 
-    // Keep track of the admin who created the invoice
+    // Admin who creates the invoice
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -30,8 +30,7 @@ const invoiceSchema = new mongoose.Schema(
       trim: true,
     },
 
-    // Store the invoice amount in the selected currency.
-    // Convert it to the smallest currency unit when creating Stripe checkout.
+    // Invoice amount in the selected currency
     amount: {
       type: Number,
       required: [true, "Invoice amount is required"],
@@ -61,20 +60,28 @@ const invoiceSchema = new mongoose.Schema(
       default: null,
     },
 
+    // Stripe Checkout Session ID
     stripeCheckoutSessionId: {
       type: String,
       default: null,
     },
 
+    // Stripe Payment Intent ID
     stripePaymentIntentId: {
       type: String,
       default: null,
     },
 
-    // Store the generated PDF location for future downloads.
+    // Generated PDF receipt location
     receiptPath: {
       type: String,
       default: null,
+    },
+
+    // Track successful receipt email delivery
+    receiptEmailSent: {
+      type: Boolean,
+      default: false,
     },
   },
   {
@@ -82,7 +89,7 @@ const invoiceSchema = new mongoose.Schema(
   }
 );
 
-// These indexes make invoice lookups more efficient.
+// Indexes for faster invoice queries
 invoiceSchema.index({ client: 1, status: 1 });
 invoiceSchema.index({ createdBy: 1 });
 

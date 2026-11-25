@@ -1,17 +1,36 @@
 
 # Dependencies
 node_modules/
+**/node_modules/
 
-# Environment variables
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
 
 # Build output
 dist/
+build/
 
 # Logs
 *.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
 
 # Test coverage
 coverage/
+
+# Generated payment receipts
+server/receipts/
+
+# Temporary files
+*.tmp
+*.temp
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Editor files
+.vscode/

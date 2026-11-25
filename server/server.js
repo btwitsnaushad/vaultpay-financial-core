@@ -9,17 +9,23 @@ const connectDB = require("./db");
 const authRoutes = require("./routes/authRoutes");
 const userRoutes = require("./routes/userRoutes");
 const invoiceRoutes = require("./routes/invoiceRoutes");
+const stripeWebhookRoutes = require("./routes/stripeWebhookRoutes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Middleware
+// CORS configuration
 app.use(
   cors({
     origin: process.env.CLIENT_URL || "http://localhost:5173",
   })
 );
 
+// Stripe webhook must receive the raw request body.
+// Keep this route before express.json().
+app.use("/api/webhooks", stripeWebhookRoutes);
+
+// Parse JSON for the remaining API routes
 app.use(express.json());
 
 // Health check
