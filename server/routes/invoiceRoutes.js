@@ -2,6 +2,8 @@
 const express = require("express");
 const crypto = require("crypto");
 const mongoose = require("mongoose");
+const fs = require("fs");
+const path = require("path");
 
 const Invoice = require("../models/Invoice");
 const User = require("../models/User");
@@ -54,10 +56,7 @@ router.post("/", authMiddleware, adminMiddleware, async (req, res) => {
     }
 
     // Validate description
-    if (
-      typeof description !== "string" ||
-      !description.trim()
-    ) {
+    if (typeof description !== "string" || !description.trim()) {
       return res.status(400).json({
         success: false,
         message: "Invoice description is required",
@@ -240,146 +239,218 @@ router.get("/:invoiceId", authMiddleware, async (req, res) => {
 });
 
 // Create Stripe Checkout Session (Client only)
-router.post(
-  "/:invoiceId/checkout",
-  authMiddleware,
-  async (req, res) => {
-    try {
-      const { invoiceId } = req.params;
+router.post("/:invoiceId/checkout", authMiddleware, async (req, res) => {
+  try {
+    const { invoiceId } = req.params;
 
-      if (!mongoose.isValidObjectId(invoiceId)) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid invoice ID",
+    if (!mongoose.isValidObjectId(invoiceId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid invoice ID",
+      });
+    }
+
+    if (req.user.role !== "client") {
+      return res.status(403).json({
+        success: false,
+        message: "Only clients can pay invoices",
+      });
+    }
+
+    const invoice = await Invoice.findById(invoiceId);
+
+    if (!invoice) {
+      return res.status(404).json({
+        success: false,
+        message: "Invoice not found",
+      });
+    }
+
+    // Verify invoice ownership
+    if (invoice.client.toString() !== req.user._id.toString()) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied. You cannot pay this invoice",
+      });
+    }
+
+    if (invoice.status === "Paid") {
+      return res.status(400).json({
+        success: false,
+        message: "This invoice has already been paid",
+      });
+    }
+
+    if (!["Pending", "Overdue"].includes(invoice.status)) {
+      return res.status(400).json({
+        success: false,
+        message: "This invoice cannot be paid",
+      });
+    }
+
+    const clientUrl = process.env.CLIENT_URL;
+
+    if (!clientUrl) {
+      return res.status(500).json({
+        success: false,
+        message: "Client URL is not configured",
+      });
+    }
+
+    // Reuse an existing open Checkout Session
+    if (invoice.stripeCheckoutSessionId) {
+      const existingSession = await stripe.checkout.sessions.retrieve(
+        invoice.stripeCheckoutSessionId
+      );
+
+      if (existingSession.status === "open" && existingSession.url) {
+        return res.status(200).json({
+          success: true,
+          message: "Existing checkout session retrieved",
+          checkoutUrl: existingSession.url,
         });
       }
+    }
 
-      if (req.user.role !== "client") {
-        return res.status(403).json({
-          success: false,
-          message: "Only clients can pay invoices",
-        });
-      }
-
-      const invoice = await Invoice.findById(invoiceId);
-
-      if (!invoice) {
-        return res.status(404).json({
-          success: false,
-          message: "Invoice not found",
-        });
-      }
-
-      // Verify invoice ownership
-      if (invoice.client.toString() !== req.user._id.toString()) {
-        return res.status(403).json({
-          success: false,
-          message: "Access denied. You cannot pay this invoice",
-        });
-      }
-
-      if (invoice.status === "Paid") {
-        return res.status(400).json({
-          success: false,
-          message: "This invoice has already been paid",
-        });
-      }
-
-      if (!["Pending", "Overdue"].includes(invoice.status)) {
-        return res.status(400).json({
-          success: false,
-          message: "This invoice cannot be paid",
-        });
-      }
-
-      const clientUrl = process.env.CLIENT_URL;
-
-      if (!clientUrl) {
-        return res.status(500).json({
-          success: false,
-          message: "Client URL is not configured",
-        });
-      }
-
-      // Reuse an existing open Checkout Session
-      if (invoice.stripeCheckoutSessionId) {
-        const existingSession =
-          await stripe.checkout.sessions.retrieve(
-            invoice.stripeCheckoutSessionId
-          );
-
-        if (
-          existingSession.status === "open" &&
-          existingSession.url
-        ) {
-          return res.status(200).json({
-            success: true,
-            message: "Existing checkout session retrieved",
-            checkoutUrl: existingSession.url,
-          });
-        }
-      }
-
-      // Create a new Stripe Checkout Session
-      const session = await stripe.checkout.sessions.create({
-        mode: "payment",
-
-        line_items: [
-          {
-            price_data: {
-              currency: invoice.currency.toLowerCase(),
-
-              product_data: {
-                name: invoice.invoiceNumber,
-                description: invoice.description,
-              },
-
-              // Amount is converted to cents for USD
-              unit_amount: Math.round(invoice.amount * 100),
+    // Create a new Stripe Checkout Session
+    const session = await stripe.checkout.sessions.create({
+      mode: "payment",
+      line_items: [
+        {
+          price_data: {
+            currency: invoice.currency.toLowerCase(),
+            product_data: {
+              name: invoice.invoiceNumber,
+              description: invoice.description,
             },
-
-            quantity: 1,
+            // Suitable for two-decimal currencies such as USD.
+            unit_amount: Math.round(invoice.amount * 100),
           },
-        ],
-
+          quantity: 1,
+        },
+      ],
+      metadata: {
+        invoiceId: invoice._id.toString(),
+        invoiceNumber: invoice.invoiceNumber,
+      },
+      payment_intent_data: {
         metadata: {
           invoiceId: invoice._id.toString(),
           invoiceNumber: invoice.invoiceNumber,
         },
+      },
+      success_url: `${clientUrl}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${clientUrl}/payment/cancel`,
+    });
 
-        payment_intent_data: {
-          metadata: {
-            invoiceId: invoice._id.toString(),
-          },
-        },
+    invoice.stripeCheckoutSessionId = session.id;
+    await invoice.save();
 
-        success_url: `${clientUrl}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${clientUrl}/payment/cancel`,
-      });
+    return res.status(200).json({
+      success: true,
+      message: "Checkout session created successfully",
+      checkoutUrl: session.url,
+    });
+  } catch (error) {
+    console.error("Stripe checkout error:", error.message);
 
-      // Save the Checkout Session ID
-      invoice.stripeCheckoutSessionId = session.id;
-      await invoice.save();
+    return res.status(500).json({
+      success: false,
+      message: "Unable to create Stripe checkout session",
+    });
+  }
+});
 
-      return res.status(201).json({
-        success: true,
-        message: "Stripe checkout session created successfully",
-        checkoutUrl: session.url,
-        sessionId: session.id,
-      });
-    } catch (error) {
-      console.error("Stripe checkout error:", error.message);
+// Download a paid invoice receipt (Admin or invoice owner)
+router.get("/:invoiceId/receipt", authMiddleware, async (req, res) => {
+  try {
+    const { invoiceId } = req.params;
 
-      return res.status(500).json({
+    if (!mongoose.isValidObjectId(invoiceId)) {
+      return res.status(400).json({
         success: false,
-        message: "Unable to create payment session",
+        message: "Invalid invoice ID",
       });
     }
+
+    if (!["admin", "client"].includes(req.user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied",
+      });
+    }
+
+    const invoice = await Invoice.findById(invoiceId);
+
+    if (!invoice) {
+      return res.status(404).json({
+        success: false,
+        message: "Invoice not found",
+      });
+    }
+
+    // Clients can download only their own invoice receipts.
+    if (
+      req.user.role === "client" &&
+      invoice.client.toString() !== req.user._id.toString()
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied. You cannot download this receipt",
+      });
+    }
+
+    if (invoice.status !== "Paid" || !invoice.receiptPath) {
+      return res.status(404).json({
+        success: false,
+        message: "Receipt is not available yet",
+      });
+    }
+
+    // Use only the stored file name, not the full database path.
+    const fileName = path.basename(invoice.receiptPath);
+    const receiptDirectory = path.resolve(__dirname, "../receipts");
+    const receiptFile = path.resolve(receiptDirectory, fileName);
+
+    // Prevent a stored path from escaping the receipts directory.
+    if (
+      !receiptFile.startsWith(receiptDirectory + path.sep) ||
+      !fs.existsSync(receiptFile)
+    ) {
+      return res.status(404).json({
+        success: false,
+        message: "Receipt file not found",
+      });
+    }
+
+    return res.download(
+      receiptFile,
+      `${invoice.invoiceNumber}-receipt.pdf`,
+      (error) => {
+        if (error) {
+          console.error("Receipt download stream error:", error.message);
+
+          if (!res.headersSent) {
+            res.status(500).json({
+              success: false,
+              message: "Unable to download receipt",
+            });
+          }
+        }
+      }
+    );
+  } catch (error) {
+    console.error("Receipt download error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to download receipt",
+    });
   }
-);
+});
 
 // Update invoice status (Admin only)
-// Paid status can only be set by a verified Stripe webhook
+// Paid status can only be set by a verified Stripe webhook.
 router.patch(
   "/:invoiceId/status",
   authMiddleware,
@@ -396,7 +467,7 @@ router.patch(
         });
       }
 
-      // Never allow manual payment confirmation
+      // Never allow manual payment confirmation.
       if (status === "Paid") {
         return res.status(403).json({
           success: false,
