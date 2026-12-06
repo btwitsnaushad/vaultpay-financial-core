@@ -1,4 +1,10 @@
 
+
+
+
+
+
+
 import { useCallback, useEffect, useState } from "react";
 import {
   FileText,
@@ -433,12 +439,18 @@ function Dashboard({ user, onLogout, api }) {
 
             <StatCard
               icon={<Wallet />}
-              label="Clients"
-              value={loading ? "—" : isAdmin ? clients.length : "—"}
+              label={isAdmin ? "Clients" : "Account type"}
+              value={
+                loading
+                  ? "—"
+                  : isAdmin
+                    ? clients.length
+                    : "Client"
+              }
               detail={
                 isAdmin
                   ? "Registered client accounts"
-                  : "Your billing account"
+                  : "Your VaultPay account"
               }
             />
           </section>
@@ -504,3 +516,7 @@ function Dashboard({ user, onLogout, api }) {
 }
 
 export default Dashboard;
+
+
+
+
