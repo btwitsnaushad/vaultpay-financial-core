@@ -1,4 +1,5 @@
 
+import { useEffect, useState } from "react";
 import {
   LayoutDashboard,
   FileText,
@@ -14,6 +15,28 @@ function Sidebar({
   setMobileMenu,
   onLogout,
 }) {
+  const [activeSection, setActiveSection] = useState(() => {
+    return window.location.hash || "#overview";
+  });
+
+  // Keep the active item in sync with browser navigation.
+  useEffect(() => {
+    const updateActiveSection = () => {
+      setActiveSection(window.location.hash || "#overview");
+    };
+
+    window.addEventListener("hashchange", updateActiveSection);
+
+    return () => {
+      window.removeEventListener("hashchange", updateActiveSection);
+    };
+  }, []);
+
+  const handleNavigation = (section) => {
+    setActiveSection(section);
+    setMobileMenu(false);
+  };
+
   return (
     <>
       <aside
@@ -35,6 +58,7 @@ function Sidebar({
             type="button"
             className="mobile-close"
             onClick={() => setMobileMenu(false)}
+            aria-label="Close navigation menu"
           >
             <X />
           </button>
@@ -43,18 +67,36 @@ function Sidebar({
         <div className="sidebar-label">WORKSPACE</div>
 
         <nav className="sidebar-nav">
-          <a className="nav-link active" href="/dashboard">
+          <a
+            className={`nav-link ${
+              activeSection === "#overview" ? "active" : ""
+            }`}
+            href="/dashboard"
+            onClick={() => handleNavigation("#overview")}
+          >
             <LayoutDashboard size={19} />
             Overview
           </a>
 
-          <a className="nav-link" href="#invoices">
+          <a
+            className={`nav-link ${
+              activeSection === "#invoices" ? "active" : ""
+            }`}
+            href="#invoices"
+            onClick={() => handleNavigation("#invoices")}
+          >
             <FileText size={19} />
             Invoices
           </a>
 
           {isAdmin && (
-            <a className="nav-link" href="#clients">
+            <a
+              className={`nav-link ${
+                activeSection === "#clients" ? "active" : ""
+              }`}
+              href="#clients"
+              onClick={() => handleNavigation("#clients")}
+            >
               <Users size={19} />
               Clients
             </a>

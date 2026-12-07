@@ -1,10 +1,3 @@
-
-
-
-
-
-
-
 import { useCallback, useEffect, useState } from "react";
 import {
   FileText,
@@ -516,7 +509,3 @@ function Dashboard({ user, onLogout, api }) {
 }
 
 export default Dashboard;
-
-
-
-
