@@ -1,4 +1,5 @@
 
+const fs = require("fs");
 const express = require("express");
 const mongoose = require("mongoose");
 const path = require("path");
@@ -112,8 +113,15 @@ router.post(
           console.log("Invoice marked as Paid:", invoice.invoiceNumber);
         }
 
-        // Generate the PDF receipt if it does not exist.
-        if (!invoice.receiptPath) {
+        // Regenerate the receipt if its saved file is missing.
+        if (
+          !invoice.receiptPath ||
+          !fs.existsSync(invoice.receiptPath)
+        ) {
+          console.log(
+            "Receipt PDF missing. Generating a new receipt..."
+          );
+
           const receipt = await generateReceipt(invoice);
 
           invoice.receiptPath = receipt.filePath;
