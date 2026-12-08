@@ -1,22 +1,32 @@
 
-const nodemailer = require("nodemailer");
+const { Resend } = require("resend");
+const fs = require("fs");
 
-// Configure Gmail for sending receipt emails
-const transporter = nodemailer.createTransport({
-  service: "gmail",
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
-});
+const resend = new Resend(process.env.RESEND_API_KEY);
 
-// Send the generated PDF receipt to the client
 const sendReceiptEmail = async (invoice, receipt) => {
-  const mailOptions = {
-    from: `"Nexus Corporate Services" <${process.env.EMAIL_USER}>`,
-    to: invoice.client.email,
-    subject: `Payment Receipt - ${invoice.invoiceNumber}`,
-    text: `Hello ${invoice.client.name},
+  if (!process.env.RESEND_API_KEY) {
+    throw new Error("RESEND_API_KEY is missing");
+  }
+
+  if (!process.env.EMAIL_FROM) {
+    throw new Error("EMAIL_FROM is missing");
+  }
+
+  console.log("Preparing receipt email for:", invoice.client.email);
+
+  const pdfBuffer = fs.readFileSync(receipt.filePath);
+
+  console.log("PDF attachment loaded successfully");
+
+  try {
+    console.log("Sending receipt through Resend...");
+
+    const { data, error } = await resend.emails.send({
+      from: process.env.EMAIL_FROM,
+      to: [invoice.client.email],
+      subject: `Payment Receipt - ${invoice.invoiceNumber}`,
+      text: `Hello ${invoice.client.name},
 
 Your payment has been received successfully.
 
@@ -28,16 +38,26 @@ Please find your PDF payment receipt attached.
 
 Thank you,
 Nexus Corporate Services`,
-    attachments: [
-      {
-        filename: receipt.fileName,
-        path: receipt.filePath,
-        contentType: "application/pdf",
-      },
-    ],
-  };
+      attachments: [
+        {
+          filename: receipt.fileName,
+          content: pdfBuffer.toString("base64"),
+        },
+      ],
+    });
 
-  return transporter.sendMail(mailOptions);
+    if (error) {
+      console.error("Resend API error:", error);
+      throw new Error(error.message);
+    }
+
+    console.log("Resend email accepted successfully:", data?.id);
+
+    return data;
+  } catch (error) {
+    console.error("Receipt email failed:", error);
+    throw error;
+  }
 };
 
 module.exports = sendReceiptEmail;
