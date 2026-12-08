@@ -8,6 +8,7 @@ const path = require("path");
 const Invoice = require("../models/Invoice");
 const User = require("../models/User");
 const stripe = require("../stripe");
+const generateReceipt = require("../receipt");
 
 const authMiddleware = require("../middleware/authMiddleware");
 const adminMiddleware = require("../middleware/adminMiddleware");
@@ -19,7 +20,6 @@ router.post("/", authMiddleware, adminMiddleware, async (req, res) => {
   try {
     const { clientId, description, amount, currency, dueDate } = req.body;
 
-    // Check required fields
     if (
       !clientId ||
       !description ||
@@ -33,7 +33,6 @@ router.post("/", authMiddleware, adminMiddleware, async (req, res) => {
       });
     }
 
-    // Validate client ID
     if (!mongoose.isValidObjectId(clientId)) {
       return res.status(400).json({
         success: false,
@@ -41,7 +40,6 @@ router.post("/", authMiddleware, adminMiddleware, async (req, res) => {
       });
     }
 
-    // Validate invoice amount
     const invoiceAmount = Number(amount);
 
     if (
@@ -55,7 +53,6 @@ router.post("/", authMiddleware, adminMiddleware, async (req, res) => {
       });
     }
 
-    // Validate description
     if (typeof description !== "string" || !description.trim()) {
       return res.status(400).json({
         success: false,
@@ -63,7 +60,6 @@ router.post("/", authMiddleware, adminMiddleware, async (req, res) => {
       });
     }
 
-    // Validate currency
     const invoiceCurrency = (currency || "USD")
       .toString()
       .trim()
@@ -76,7 +72,6 @@ router.post("/", authMiddleware, adminMiddleware, async (req, res) => {
       });
     }
 
-    // Validate due date
     const parsedDueDate = new Date(dueDate);
 
     if (Number.isNaN(parsedDueDate.getTime())) {
@@ -86,7 +81,6 @@ router.post("/", authMiddleware, adminMiddleware, async (req, res) => {
       });
     }
 
-    // Confirm that the selected account is a client
     const client = await User.findOne({
       _id: clientId,
       role: "client",
@@ -99,7 +93,6 @@ router.post("/", authMiddleware, adminMiddleware, async (req, res) => {
       });
     }
 
-    // Generate a unique invoice number
     const invoiceNumber = `INV-${Date.now()}-${crypto
       .randomBytes(3)
       .toString("hex")
@@ -210,7 +203,6 @@ router.get("/:invoiceId", authMiddleware, async (req, res) => {
       });
     }
 
-    // Clients can only access their own invoices
     if (
       req.user.role === "client" &&
       invoice.client.toString() !== req.user._id.toString()
@@ -266,7 +258,6 @@ router.post("/:invoiceId/checkout", authMiddleware, async (req, res) => {
       });
     }
 
-    // Verify invoice ownership
     if (invoice.client.toString() !== req.user._id.toString()) {
       return res.status(403).json({
         success: false,
@@ -323,7 +314,6 @@ router.post("/:invoiceId/checkout", authMiddleware, async (req, res) => {
               name: invoice.invoiceNumber,
               description: invoice.description,
             },
-            // Suitable for two-decimal currencies such as USD.
             unit_amount: Math.round(invoice.amount * 100),
           },
           quantity: 1,
@@ -380,7 +370,11 @@ router.get("/:invoiceId/receipt", authMiddleware, async (req, res) => {
       });
     }
 
-    const invoice = await Invoice.findById(invoiceId);
+    // Populate client details required by the PDF generator.
+    const invoice = await Invoice.findById(invoiceId).populate(
+      "client",
+      "name email"
+    );
 
     if (!invoice) {
       return res.status(404).json({
@@ -389,10 +383,11 @@ router.get("/:invoiceId/receipt", authMiddleware, async (req, res) => {
       });
     }
 
-    // Clients can download only their own invoice receipts.
+    // Clients can download only their own receipts.
     if (
       req.user.role === "client" &&
-      invoice.client.toString() !== req.user._id.toString()
+      (!invoice.client ||
+        invoice.client._id.toString() !== req.user._id.toString())
     ) {
       return res.status(403).json({
         success: false,
@@ -400,27 +395,75 @@ router.get("/:invoiceId/receipt", authMiddleware, async (req, res) => {
       });
     }
 
-    if (invoice.status !== "Paid" || !invoice.receiptPath) {
+    if (invoice.status !== "Paid") {
       return res.status(404).json({
         success: false,
         message: "Receipt is not available yet",
       });
     }
 
-    // Use only the stored file name, not the full database path.
-    const fileName = path.basename(invoice.receiptPath);
-    const receiptDirectory = path.resolve(__dirname, "../receipts");
-    const receiptFile = path.resolve(receiptDirectory, fileName);
-
-    // Prevent a stored path from escaping the receipts directory.
-    if (
-      !receiptFile.startsWith(receiptDirectory + path.sep) ||
-      !fs.existsSync(receiptFile)
-    ) {
-      return res.status(404).json({
+    if (!invoice.client) {
+      return res.status(400).json({
         success: false,
-        message: "Receipt file not found",
+        message: "Invoice client details are not available",
       });
+    }
+
+    const receiptDirectory = path.resolve(__dirname, "../receipts");
+    let receiptFile = null;
+
+    // Check whether the saved receipt file still exists.
+    if (invoice.receiptPath) {
+      const storedFileName = path.basename(
+        invoice.receiptPath.replace(/\\/g, "/")
+      );
+
+      const existingFile = path.resolve(
+        receiptDirectory,
+        storedFileName
+      );
+
+      if (
+        existingFile.startsWith(receiptDirectory + path.sep) &&
+        fs.existsSync(existingFile) &&
+        fs.statSync(existingFile).isFile()
+      ) {
+        receiptFile = existingFile;
+      }
+    }
+
+    // Regenerate the PDF when the saved file is missing.
+    if (!receiptFile) {
+      console.log(
+        "Receipt PDF missing. Regenerating for:",
+        invoice.invoiceNumber
+      );
+
+      const receipt = await generateReceipt(invoice);
+
+      const generatedFileName = path.basename(
+        receipt.filePath.replace(/\\/g, "/")
+      );
+
+      const generatedFile = path.resolve(
+        receiptDirectory,
+        generatedFileName
+      );
+
+      if (
+        !generatedFile.startsWith(receiptDirectory + path.sep) ||
+        !fs.existsSync(generatedFile) ||
+        !fs.statSync(generatedFile).isFile()
+      ) {
+        throw new Error("Generated receipt PDF could not be found");
+      }
+
+      invoice.receiptPath = generatedFile;
+      await invoice.save();
+
+      receiptFile = generatedFile;
+
+      console.log("Receipt PDF regenerated:", receipt.fileName);
     }
 
     return res.download(
@@ -442,10 +485,12 @@ router.get("/:invoiceId/receipt", authMiddleware, async (req, res) => {
   } catch (error) {
     console.error("Receipt download error:", error.message);
 
-    return res.status(500).json({
-      success: false,
-      message: "Unable to download receipt",
-    });
+    if (!res.headersSent) {
+      return res.status(500).json({
+        success: false,
+        message: "Unable to download receipt",
+      });
+    }
   }
 });
 
